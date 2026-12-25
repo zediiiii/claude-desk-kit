@@ -87,4 +87,9 @@ Keep `save_at` below your auto-compact window, or the save comes too late.
 python tests/test_desk_kit.py
 ```
 
+## License
+
+Free for noncommercial use under the [PolyForm Noncommercial License 1.0.0](LICENSE.md). You can use, change and share it
+for any noncommercial purpose. Commercial use is not covered; open an issue to ask about it.
+
 Created with the assistance of Claude, Anthropic's AI assistant.
