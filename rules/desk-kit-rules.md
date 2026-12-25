@@ -3,7 +3,8 @@
 ### One task per session
 - Start a new session for each new task. Quick questions and small follow-ups stay where they are.
 - Every model call re-reads the whole conversation, so long sessions are the main cost. When a task finishes and the
-  conversation has grown well past its starting size, move to a fresh session. Mid-task, keep working.
+  conversation has grown well past its starting size, a fresh session is usually cheaper for the next one. Some tasks
+  need a big session: keep working, and don't raise it if the user has said a big session is fine.
 - Don't resume a big session after a long idle spell (over about an hour on a subscription). Its prompt cache has
   expired, so the next message pays for the whole context again. Start fresh from the handoff note.
 

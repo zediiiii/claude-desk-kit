@@ -99,6 +99,46 @@ class Context(Base):
         self.size(160000)
         self.assertEqual(self.hook("prompt"), "")
 
+    def test_counts_start_again_after_a_compaction(self):
+        for n in (80000, 190000):
+            self.size(n)
+            self.hook("prompt")
+        with open(self.transcript, "a", encoding="utf-8") as f:
+            f.write(json.dumps({"type": "system", "subtype": "compact_boundary"}) + "\n")
+        self.hook("session", source="compact")
+        self.assertEqual(self.hook("prompt"), "")            # the old 190k must not become the new starting size
+        self.size(65000)
+        self.assertEqual(self.hook("prompt"), "")
+        self.size(116000)
+        self.assertIn("116k", self.hook("prompt"))
+        self.size(151000)
+        self.assertIn("update the project's handoff note", self.hook("prompt"))
+
+    def test_big_session_is_fine(self):
+        self.size(80000)
+        self.hook("prompt", prompt="A big session is fine for this one.")
+        self.size(140000)
+        self.assertEqual(self.hook("prompt"), "")
+        self.size(151000)
+        self.assertIn("handoff note", self.hook("prompt"))   # the save reminder stays
+        self.size(200000)
+        self.assertEqual(self.hook("prompt"), "")
+        self.hook("session", source="compact")               # the choice outlives a compaction
+        for n in (65000, 130000):
+            self.size(n)
+            self.assertEqual(self.hook("prompt"), "")
+        self.size(170000)
+        self.hook("prompt")
+        self.size(201000)
+        self.assertIn("201k", self.hook("prompt", prompt="size notes back on"))
+
+    def test_only_a_plain_yes_counts_as_big_is_fine(self):
+        for i, said in enumerate(("I don't think a big session is fine", "is it true that a long session is ok?")):
+            for n in (80000, 131000):
+                self.size(n)
+                out = self.hook("prompt", session_id="q%d" % i, prompt=said)
+            self.assertIn("131k", out)
+
 
 class Model(Base):
     def fail(self, cmd):

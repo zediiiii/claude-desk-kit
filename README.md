@@ -28,7 +28,7 @@ Those habits only work if nothing is lost between sessions. That is what the res
 |---|---|
 | Handoff note | One short note per project: what was done, what was decided, what comes next. A hook loads it into every new session, so a fresh start isn't a cold start. |
 | Desk | One small pinned session per project. You always go back to it, and it starts a fresh session for each task instead of doing the work itself. Claude desktop app only. |
-| Context notes | When a session has grown 50k tokens past its start, Claude is told to finish the task and then move on. At 150k it saves the handoff note. |
+| Context notes | When a session has grown 50k tokens past its start, Claude gets a short note that a fresh session may be cheaper once the task is done. It is advice, not a limit. Say "a big session is fine" and those notes stop for that session ("size notes on" brings them back). At 150k Claude is reminded to save the handoff note either way. After a compaction the counts start again. |
 | Compaction | A hook tells the summary what to keep (your request in your words, decisions, files, next step). Afterwards Claude updates the handoff note before carrying on. |
 | Model note | If the same step fails twice, or you say twice that it's still wrong, Claude suggests a stronger model once. |
 | Background calls | Optional. Turns off recaps, prompt suggestions and idle compaction. |
@@ -52,7 +52,7 @@ script as a block, so your messages would be refused until the hook entries were
 ## What it reads
 
 The hooks read token counts and the model name from the current session's local transcript, your message (to spot
-"still wrong"), the handoff note, and, in the desktop app, session titles and folders. Nothing leaves your computer.
+"still wrong" or "a big session is fine"), the handoff note, and, in the desktop app, session titles and folders. Nothing leaves your computer.
 A handoff note does become part of the conversation, like anything Claude reads, so keep secrets and other people's
 private data out of it. Folders listed under `skip_folders` get no handoff loading and no desk offers.
 

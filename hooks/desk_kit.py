@@ -2,7 +2,8 @@
 
 One script, one process per event. The first argument picks the job:
 
-  session     SessionStart        load the project's handoff note; after a compaction, ask for it to be updated
+  session     SessionStart        load the project's handoff note; after a compaction, ask for it to be updated and
+                                  start the size counts again
   prompt      UserPromptSubmit    offer a desk (once), note a long conversation, suggest a stronger model
   started     PostToolUse         after start_session (desktop app only): point back to the folder's desk
   failure     PostToolUseFailure  count repeated failures for the stronger-model suggestion
@@ -38,6 +39,12 @@ EXPECTED_FAIL = re.compile(r"^\s*(grep|rg|findstr|select-string|test-path|pytest
                            r"|git\s+diff\s+--quiet|diff\b|cmp\b)|\btest_\w+\.py\b|\|\|\s*true", re.I)
 COMPLAINT = re.compile(r"\b(still (broken|wrong|failing|not working|doesn'?t work)|that'?s (wrong|not right)|"
                        r"(didn'?t|doesn'?t|does not|did not) work|same (error|problem|bug)|not fixed|wrong again)\b", re.I)
+# "A big session is fine" turns the size notes off for that session; "size notes on" turns them back on.
+BIG_OK = re.compile(r"\b(big|long|large|huge) (session|conversation|chat)s? (is|are) (totally |perfectly )?(fine|ok|okay)\b"
+                    r"|\b(fine|ok|okay) (for|if|to let) (this|the|it)( session| conversation| chat)? (to )?(gets?|be|goes|go|"
+                    r"runs?|stays?) (big|long|large|huge)\b|\bsize notes off\b", re.I)
+BIG_OFF = re.compile(r"\bsize notes (back )?on\b", re.I)
+NEGATED = re.compile(r"\b(not|never|no|don'?t|isn'?t|doesn'?t)\b[^.!?\n]*$", re.I)
 
 PRECOMPACT = (
     "Write the summary so the work can resume without the transcript. Keep, under clear headings: the user's current "
@@ -154,6 +161,7 @@ def on_session(ev, cfg):
 
 # ---- transcript: size and model of the last main call ---------------------------------------------------------------
 def last_call(path, tail=3 * 1024 * 1024):
+    """(tokens, model) of the last main call. Tokens are 0 when a compaction came after it: that size is gone."""
     try:
         with open(path, "rb") as f:
             f.seek(0, 2)
@@ -161,21 +169,34 @@ def last_call(path, tail=3 * 1024 * 1024):
             lines = f.read().decode("utf-8", "replace").splitlines()
     except OSError:
         return 0, ""
+    compacted = False
     for ln in reversed(lines):
-        if '"usage"' not in ln:
+        if '"usage"' not in ln and '"compact_boundary"' not in ln:
             continue
         try:
             d = json.loads(ln)
         except ValueError:
             continue
+        if d.get("type") == "system" and d.get("subtype") == "compact_boundary":
+            compacted = True
         if d.get("type") != "assistant" or d.get("isSidechain"):
             continue
         m = d.get("message") or {}
         u = m.get("usage") or {}
         n = sum(int(u.get(k) or 0) for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
         if n:
-            return n, m.get("model") or ""
+            return 0 if compacted else n, m.get("model") or ""
     return 0, ""
+
+
+def big_session(me, prompt):
+    """The user's own word on size, remembered for this session."""
+    if BIG_OFF.search(prompt):
+        me.pop("big", None)
+        return
+    m = BIG_OK.search(prompt)
+    if m and not NEGATED.search(prompt[:m.start()]) and not re.match(r"[^.!\n]*\?", prompt[m.end():]):
+        me["big"] = True
 
 
 def context_note(me, n, cfg):
@@ -184,18 +205,18 @@ def context_note(me, n, cfg):
     base = me.setdefault("base", n)
     save = n >= cfg["save_at"] and not me.get("saved")
     if not save and (n - base < cfg["nudge_above_start"] and n < cfg["save_at"]
-                     or n < me.get("noted", 0) + cfg["nudge_every"]):
+                     or n < me.get("noted", 0) + cfg["nudge_every"] or me.get("big")):
         return None
     me["noted"] = n
     if save:
         me["saved"] = True
-        return ("CONTEXT NOTE: this conversation is at about %dk tokens. As soon as the current step is done, update the "
+        return ("CONTEXT NOTE: this conversation is at about %dk tokens. At the next good stopping point, update the "
                 "project's handoff note (date, what was done, decisions, files changed, next concrete step, open "
-                "questions) and tell the user in one line. Then keep working. When the task is done, move to a fresh "
-                "session." % (n // 1000))
-    return ("CONTEXT NOTE: every model call now re-reads about %dk tokens. Finish what the user just asked. When the "
-            "task is done, update the handoff note and move to a fresh session. Mid-task, say nothing and keep "
-            "working." % (n // 1000))
+                "questions) and tell the user in one line. Then keep working; the size itself is not a problem."
+                % (n // 1000))
+    return ("CONTEXT NOTE (advice, not a limit): every model call now re-reads about %dk tokens. Some tasks need that, so "
+            "keep going if this one does. If the task is finished and the next one is unrelated, a fresh session is "
+            "usually cheaper. No need to mention this mid-task." % (n // 1000))
 
 
 # ---- stronger-model suggestion ---------------------------------------------------------------------------------------
@@ -293,6 +314,7 @@ def on_started(ev, cfg, st, me):
 
 def on_prompt(ev, cfg, st, me):
     n, model = last_call(ev.get("transcript_path") or "")
+    big_session(me, ev.get("prompt") or "")
     if COMPLAINT.search(ev.get("prompt") or ""):
         me["complaints"] = me.get("complaints", 0) + 1
     why = "been told twice that the result is still wrong" if me.get("complaints", 0) >= 2 else ""
@@ -322,6 +344,13 @@ def main(mode):
     cfg = config()
     if mode == "session":
         parts, event = on_session(ev, cfg), "SessionStart"
+        if ev.get("source") == "compact" and ev.get("session_id"):
+            st = load_state()
+            me = st["sessions"].get(ev["session_id"])
+            if me:                               # the conversation is small again: count, and remind, from here
+                for k in ("base", "noted", "saved"):
+                    me.pop(k, None)
+                save_state(st)
     elif mode in HANDLERS and ev.get("session_id") and not headless():
         handler, event = HANDLERS[mode]
         st = load_state()
